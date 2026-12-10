@@ -35,6 +35,22 @@ The platform is built using **Microsoft Fabric, OneLake, Lakehouse, PySpark, SQL
 
 ---
 
+## 💡 Business Impact
+
+This design is based on a production solution I built at The Aga Khan University. The results there:
+
+| Before | After |
+|---|---|
+| Manual, Excel-driven procurement reporting refreshed **monthly** | Automated Fabric pipelines with **daily incremental loads** |
+| 20+ ERP-exported Excel files combined by hand | Pipelines and notebooks ingest **20+ files** into a Bronze/Silver/Gold lakehouse, with archiving, audit logs and email alerts |
+| Duplicate tables in Power BI to work around row limits | One **star-schema Gold Warehouse** and a clean semantic model that replaces hundreds of ad hoc measures and calculated columns |
+| Everyone sees all data | **Row-, column- and schema-level security** so each region sees only its own data |
+| Departments depend on report requests | **Self-service** T-SQL access to the Gold Warehouse and a **Fabric Data Agent** for natural-language questions |
+
+The Silver layer also feeds downstream **demand forecasting and price anomaly detection** models.
+
+---
+
 # 🏗️ Architecture
 
 The project follows a layered data architecture:
@@ -340,7 +356,7 @@ This project demonstrates practical experience with:
 
 # 📈 Project Goals
 
-The main goals of Project are to:
+The main goals of the project are to:
 
 1. Build a reliable procurement data platform.
 2. Automate data ingestion and transformation.
@@ -392,9 +408,9 @@ Where necessary, project examples will use:
 
 **Aamir Ali**
 
-**Data Analyst | Data Engineer | Aspiring Data Scientist**
+**Data Analyst & Data Engineer** · Microsoft Certified Fabric Data Engineer (DP-700) & Fabric Analytics Engineer (DP-600)
 
-GitHub: [Aamirk4560](https://github.com/Aamirk4560)
+[GitHub](https://github.com/Aamirk4560) · [LinkedIn](https://www.linkedin.com/in/aamir-ali-4275a21a3/)
 
 ---
 
