@@ -8,6 +8,14 @@
 ![Power BI](https://img.shields.io/badge/Power%20BI-Analytics-yellow)
 ![Python](https://img.shields.io/badge/Python-Data%20Engineering-blue)
 
+> **From 20+ hand-merged Excel files and a monthly refresh to a governed, daily-refreshed lakehouse.** This production-grade Microsoft Fabric platform ingests ERP procurement data, cleans and de-duplicates it with PySpark, models it in a star-schema warehouse, and serves secure, self-service Power BI analytics and natural-language Q&A to every region.
+
+<p align="center"><img src="assets/business-impact.svg" alt="Before and after: monthly to daily refresh, 20+ manual Excel files to automated pipelines, hundreds of ad hoc measures to one star-schema warehouse, open access to region-level security" width="100%"/></p>
+
+| ⏱️ Refresh | 📥 Sources automated | 🏛️ Model | 🔐 Security | 🤖 Self-service |
+|:---:|:---:|:---:|:---:|:---:|
+| Monthly → **Daily incremental** | **20+** ERP Excel feeds | **1** star-schema Gold Warehouse | Row, column & schema level | T-SQL access + **Fabric Data Agent** |
+
 ---
 
 ## 📌 Project Overview
@@ -57,24 +65,40 @@ The project follows a layered data architecture:
 
 ```mermaid
 flowchart LR
+    subgraph SRC["📁 Sources"]
+        S1[ERP Excel exports<br/>20+ files]
+        S2[Reference & mapping files]
+    end
+    subgraph FAB["Microsoft Fabric · OneLake"]
+        direction LR
+        P{{Data Pipeline<br/>orchestration}}
+        B[(🥉 Bronze<br/>raw landing)]
+        N[[PySpark notebooks<br/>clean · validate · dedupe]]
+        SL[(🥈 Silver<br/>Delta tables)]
+        W[(🥇 Gold Warehouse<br/>star schema · SQL)]
+        L[(📋 Process log<br/>& audit)]
+        A[(🗄️ Archive)]
+    end
+    subgraph BI["📊 Consumption"]
+        SM[Power BI semantic model<br/>DAX · RLS]
+        R[Dashboards & reports]
+        DA[Fabric Data Agent<br/>natural-language Q&A]
+        SQL[Self-service T-SQL]
+        ML[Forecasting & anomaly<br/>detection models]
+    end
+    S1 & S2 --> P --> B --> N --> SL --> W
+    P -. move processed files .-> A
+    N -. status, row counts, timings .-> L
+    W --> SM --> R
+    W --> DA
+    W --> SQL
+    SL --> ML
+    L -. failures .-> E[📧 Email alerts]
 
-    A[Source Data] --> B[Bronze Layer]
-
-    B --> C[PySpark Transformations]
-
-    C --> D[Silver Layer]
-
-    D --> E[Warehouse / Gold Layer]
-
-    E --> F[Power BI Semantic Model]
-
-    F --> G[Reports & Dashboards]
-
-    C --> H[Data Quality & Deduplication]
-
-    B --> I[ETL Process Logging]
-
-    G --> J[Automated Notifications]
+    classDef bronze fill:#f3e3d3,stroke:#b07a4a,color:#191919;
+    classDef silver fill:#eceff3,stroke:#8a96a8,color:#191919;
+    classDef gold fill:#fbefc4,stroke:#c9a227,color:#191919;
+    class B bronze; class SL silver; class W gold;
 ```
 
 ### Architecture Layers
@@ -95,6 +119,34 @@ flowchart LR
 The overall pipeline follows:
 
 **Source → Bronze → Silver → Warehouse/Gold → Power BI**
+
+### Daily run, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant SCH as ⏰ Schedule
+    participant PL as Fabric Pipeline
+    participant BR as Bronze
+    participant NB as PySpark Notebook
+    participant SV as Silver (Delta)
+    participant WH as Gold Warehouse
+    participant LOG as Process Log
+    participant PBI as Power BI
+    SCH->>PL: Trigger daily run
+    PL->>BR: Copy new ERP files
+    PL->>NB: Run transformations
+    NB->>NB: Clean, validate, build business keys, dedupe
+    NB->>SV: MERGE (update changed / insert new)
+    NB->>LOG: Write status, row counts, duration
+    PL->>WH: Refresh facts & dimensions (SQL)
+    PL->>PL: Archive processed files
+    WH-->>PBI: Semantic model refresh
+    alt Any step fails
+        PL->>LOG: Record failure
+        PL-->>SCH: 📧 Email alert to data team
+    end
+```
 
 ### 1. Source Data
 
@@ -172,6 +224,16 @@ A hash-based business key strategy is used where appropriate to identify records
 
 Records can then be evaluated using processing timestamps so that the appropriate version of a record is retained.
 
+```mermaid
+flowchart LR
+    I[Incoming rows] --> T[Trim, standardise,<br/>cast types] --> N{Required fields<br/>present?}
+    N -- no --> Q[(Flag &<br/>log issue)]
+    N -- yes --> K[Build hash<br/>business key] --> D{Duplicate key?}
+    D -- yes --> R[Keep latest by<br/>execution timestamp]
+    D -- no --> OK[✅ Clean record]
+    R --> OK
+```
+
 ---
 
 # ⚡ Incremental Data Processing
@@ -187,6 +249,17 @@ Incremental processing is used to:
 * Maintain historical analytical data
 
 This approach makes the solution more scalable as data volume increases.
+
+```mermaid
+flowchart TD
+    S[New batch from Bronze] --> D[dropDuplicates on business_key]
+    D --> M{Delta MERGE<br/>target.business_key = source.business_key}
+    M -- matched --> U[UPDATE existing row]
+    M -- not matched --> I[INSERT new row]
+    U & I --> L[Log rows affected<br/>& run duration]
+```
+
+See [`notebooks/transformations/02_incremental_processing.py`](notebooks/transformations/02_incremental_processing.py) for the implementation.
 
 ---
 
@@ -209,6 +282,68 @@ The analytical layer includes procurement-focused KPIs such as:
 
 DAX is used to implement analytical calculations and dynamic reporting logic.
 
+### Gold layer star schema
+
+```mermaid
+erDiagram
+    FACT_PROCUREMENT }o--|| DIM_ITEM : item_id
+    FACT_PROCUREMENT }o--|| DIM_DATE : date_key
+    FACT_PROCUREMENT }o--|| DIM_SUPPLIER : supplier_id
+    FACT_PROCUREMENT }o--|| DIM_BUSINESS_UNIT : business_unit
+    FACT_CONSUMPTION }o--|| DIM_ITEM : item_id
+    FACT_CONSUMPTION }o--|| DIM_DATE : date_key
+    FACT_CONSUMPTION }o--|| DIM_BUSINESS_UNIT : business_unit
+    DIM_BUSINESS_UNIT ||--o{ SECURITY_MAPPING : "RLS filter"
+    FACT_PROCUREMENT {
+        string business_key PK
+        int item_id FK
+        int date_key FK
+        int supplier_id FK
+        string business_unit FK
+        decimal quantity
+        decimal purchase_value
+        decimal discount_value
+    }
+    FACT_CONSUMPTION {
+        string business_key PK
+        int item_id FK
+        int date_key FK
+        string business_unit FK
+        decimal consumed_qty
+    }
+    DIM_ITEM {
+        int item_id PK
+        string item_description
+        string category
+        date last_transaction_date
+        string movement_status
+    }
+    DIM_DATE {
+        int date_key PK
+        date full_date
+        int fiscal_year
+        int month
+    }
+    DIM_SUPPLIER {
+        int supplier_id PK
+        string supplier_name
+    }
+    DIM_BUSINESS_UNIT {
+        string business_unit PK
+        string region
+    }
+    SECURITY_MAPPING {
+        string user_email
+        string business_unit
+    }
+```
+
+### Dashboard preview
+
+<p align="center"><img src="assets/dashboard-preview.svg" alt="Dashboard preview with KPI cards, monthly purchase value, spend by category and item movement status" width="100%"/></p>
+
+> 🖼️ The preview is redrawn from **synthetic sample data** so that no organisational figures are shown. Its layout and KPIs mirror the production report. Measures come from [`powerbi/dax/`](powerbi/dax/) and [`sql/03_kpi_queries.sql`](sql/03_kpi_queries.sql). To rebuild it, run `python scripts/generate_visuals.py`.
+
 ---
 
 # 🔐 Security & Row-Level Access
@@ -227,6 +362,15 @@ The design includes:
 
 This allows the same analytical model to support users with different data-access requirements.
 
+```mermaid
+flowchart LR
+    U[👤 User signs in] --> M[(Security mapping<br/>user → business unit)]
+    M --> F{RLS role filter<br/>USERPRINCIPALNAME}
+    F --> R1[Region A sees<br/>only Region A]
+    F --> R2[Region B sees<br/>only Region B]
+    F --> HQ[Head office sees<br/>all regions]
+```
+
 ---
 
 # 📋 ETL Monitoring & Process Logging
@@ -243,6 +387,10 @@ The logging approach is designed to capture information such as:
 * Data-processing events
 
 This provides better visibility into pipeline health and simplifies troubleshooting.
+
+<p align="center"><img src="assets/pipeline-monitoring.svg" alt="Rows loaded per daily incremental run over 30 days, with one failed and re-run day highlighted" width="100%"/></p>
+
+<sub>Illustrative chart drawn from synthetic process-log data.</sub>
 
 ---
 
@@ -299,33 +447,25 @@ This reduces manual intervention and helps ensure that important processing or r
 # 📁 Repository Structure
 
 ```text
-PSCMD-Data-Engineering-Analytics/
-│
-├── architecture/
-│   └── README.md
-│
-├── notebooks/
-│   └── README.md
-│
+Procurement-Data-Engineering-Analytics/
+├── architecture/            # Layer-by-layer design docs + architecture diagram
+│   ├── Procurement-architecture.png
+│   ├── bronze-ingestion.md · silver-processing.md · warehouse-layer.md · data-flow.md
+├── notebooks/transformations/
+│   ├── 01_consumption_transformation.py   # PySpark cleansing, business keys, dedupe
+│   └── 02_incremental_processing.py       # Delta Lake MERGE upsert
 ├── sql/
-│   └── README.md
-│
-├── pipelines/
-│   └── README.md
-│
-├── powerbi/
-│   └── README.md
-│
-├── docs/
-│   └── README.md
-│
-├── data/
-│   └── README.md
-│
+│   ├── 01_warehouse_business_logic.sql    # Latest-record logic, movement status rules
+│   ├── 02_data_quality_checks.sql         # Duplicate / null / integrity checks
+│   └── 03_kpi_queries.sql                 # Reporting KPIs
+├── powerbi/dax/              # Core KPIs, time intelligence, item analysis measures
+├── assets/                   # README charts and infographics (SVG)
+├── scripts/generate_visuals.py  # Rebuilds the charts from synthetic sample data
+├── pipelines/ · automation/ · data/ · docs/
 └── README.md
 ```
 
-Each directory will document a specific component of the platform.
+Each directory documents one component of the platform.
 
 ---
 
